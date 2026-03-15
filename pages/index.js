@@ -1,453 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import Head from "next/head";
-
-// ── Constants ────────────────────────────────────────────────────────────────
-const PALETTES = [
-  { bg: "#E6F1FB", fg: "#0C447C", dot: "#378ADD" },
-  { bg: "#E1F5EE", fg: "#085041", dot: "#1D9E75" },
-  { bg: "#FAECE7", fg: "#712B13", dot: "#D85A30" },
-  { bg: "#EEEDFE", fg: "#26215C", dot: "#7F77DD" },
-  { bg: "#FBEAF0", fg: "#4B1528", dot: "#D4537E" },
-  { bg: "#FAEEDA", fg: "#412402", dot: "#EF9F27" },
-  { bg: "#EAF3DE", fg: "#173404", dot: "#639922" },
-  { bg: "#FCEBEB", fg: "#501313", dot: "#E24B4A" },
-  { bg: "#E0F7FA", fg: "#00363A", dot: "#00838F" },
-  { bg: "#F3E5F5", fg: "#4A148C", dot: "#8E24AA" },
-];
-
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-const getDaysInMonth = (y, m) => new Date(y, m, 0).getDate();
-const getDOW = (y, m, d) => {
-  const r = new Date(y, m - 1, d).getDay();
-  return r === 0 ? 6 : r - 1;
-};
-const entryKey = (y, m, d, s) => `${y}-${m}-${d}-${s}`;
-const getPal = (idx) => PALETTES[idx % PALETTES.length];
-
-function generateTimeSlots(interval) {
-  const slots = [];
-  for (let h = 7; h < 22; h++) {
-    for (let m = 0; m < 60; m += interval) {
-      slots.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
-    }
-  }
-  return slots;
-}
-
-const getMonthName = (y, m) => new Date(y, m - 1, 1).toLocaleString('default', { month: 'long' });
-
-function formatDuration(totalMins) {
-  const h = Math.floor(totalMins / 60);
-  const m = totalMins % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
-}
-
-function getMonthMins(empId, y, m, entries) {
-  let n = 0;
-  for (const k in entries) {
-    if (entries[k] && entries[k][empId]) {
-      const [ky, km] = k.split('-');
-      if (parseInt(ky) === y && parseInt(km) === m) {
-        n += Number(entries[k][empId].duration) || 0;
-      }
-    }
-  }
-  return n;
-}
-
-function getTotalMins(empId, entries) {
-  let n = 0;
-  for (const k in entries) {
-    if (entries[k] && entries[k][empId]) {
-      n += Number(entries[k][empId].duration) || 0;
-    }
-  }
-  return n;
-}
-
-// ── API calls ────────────────────────────────────────────────────────────────
-async function apiFetch(action, payload) {
-  const res = await fetch("/api/data", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, payload }),
-  });
-  return res.json();
-}
-
-// ── Components ───────────────────────────────────────────────────────────────
-
-function LoadingSpinner() {
-  return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "60vh", flexDirection: "column", gap: 16 }}>
-      <div style={{ width: 36, height: 36, border: "3px solid #e8eef5", borderTopColor: "#1E3A5F", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
-      <p style={{ color: "#888", fontSize: 14 }}>Loading data...</p>
-    </div>
-  );
-}
-
-function Modal({ modal, employees, entries, interval, onToggle, onClose }) {
-  if (!modal) return null;
-  const { y, m, day, slot } = modal;
-  const monthName = getMonthName(y, m);
-  const dow = getDOW(y, m, day);
-  const k = entryKey(y, m, day, slot);
-  const activeObj = entries[k] || {};
-
-  return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
-        <div className="modal-header">
-          <h3>Log attendance</h3>
-          <button className="modal-close" onClick={onClose}>×</button>
-        </div>
-        <p className="modal-date">
-          {DAYS[dow]}, {day} {monthName} {y} · {slot}
-        </p>
-        <div className="emp-list">
-          {employees.map((emp, ei) => {
-            const pal = getPal(ei);
-            const on = !!activeObj[emp.id];
-            return (
-              <div
-                key={emp.id}
-                className={`emp-row ${on ? "active" : ""}`}
-                style={on ? { background: pal.bg, borderColor: pal.dot } : {}}
-                onClick={() => onToggle(emp.id)}
-              >
-                <div className="emp-name-row">
-                  <div className="dot" style={{ background: pal.dot }} />
-                  <span style={{ fontWeight: on ? 600 : 400, color: on ? pal.fg : "inherit" }}>
-                    {emp.name}
-                  </span>
-                </div>
-                <div className={`checkbox ${on ? "on" : ""}`} />
-              </div>
-            );
-          })}
-        </div>
-        <p style={{ fontSize: 12, color: "#aaa", marginBottom: 16 }}>Each slot = {interval} minutes</p>
-        <div className="modal-footer">
-          <button className="btn-primary" onClick={onClose}>Done</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function CalendarView({ currentDate, interval, employees, entries, onCellClick }) {
-  const y = currentDate.getFullYear();
-  const m = currentDate.getMonth() + 1;
-  const nd = getDaysInMonth(y, m);
-  const TIME_SLOTS = generateTimeSlots(interval);
-  const colW = 46;
-  const timeW = 56;
-
-  return (
-    <div className="cal-scroll">
-      <div style={{ minWidth: timeW + nd * colW }}>
-        {/* Day headers */}
-        <div className="cal-header" style={{ gridTemplateColumns: `${timeW}px repeat(${nd}, ${colW}px)` }}>
-          <div className="ch corner" />
-          {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
-            const dow = getDOW(y, m, d);
-            return (
-              <div key={d} className={`ch ${dow >= 5 ? "wkend" : ""}`}>
-                {DAYS[dow][0]}
-                <br />
-                {d}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Time rows */}
-        <div className="cal-body" style={{ gridTemplateColumns: `${timeW}px repeat(${nd}, ${colW}px)` }}>
-          {TIME_SLOTS.map((slot) => (
-            <>
-              <div key={`t-${slot}`} className="time-col">{slot}</div>
-              {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
-                const dow = getDOW(y, m, d);
-                const k = entryKey(y, m, d, slot);
-                const empsObj = entries[k] || {};
-                const emps = Object.keys(empsObj).map(Number);
-                
-                return (
-                  <div
-                    key={`${d}-${slot}`}
-                    className={`day-cell ${dow >= 5 ? "wkend" : ""}`}
-                    onClick={() => onCellClick(y, m, d, slot)}
-                  >
-                    {emps.map((eid, eIdx) => {
-                      const ei = employees.findIndex((e) => e.id === eid);
-                      if (ei < 0) return null;
-                      const pal = getPal(ei);
-                      
-                      const duration = empsObj[eid].duration;
-                      // Calculate height based on interval vs duration
-                      const heightScale = duration / interval;
-                      const cellHeight = 36; // min-height of day-cell from css
-                      const calcHeight = Math.max(20, (cellHeight * heightScale) - 4);
-                      
-                      const numEmps = emps.length;
-                      const wPct = 100 / numEmps;
-                      const leftPct = eIdx * wPct;
-
-                      return (
-                        <div
-                          key={eid}
-                          className="emp-chip"
-                          style={{ 
-                            background: pal.bg, 
-                            color: pal.fg,
-                            position: 'absolute',
-                            top: '2px',
-                            left: `calc(${leftPct}% + 1px)`,
-                            width: `calc(${wPct}% - 2px)`,
-                            height: `${calcHeight}px`,
-                            minHeight: `${calcHeight}px`,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            zIndex: 10 + eIdx,
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
-                          }}
-                          title={`${employees[ei].name} (${duration}m)`}
-                        >
-                          {employees[ei].name[0]}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TeamView({ employees, entries, currentDate, interval, onAdd, onDelete }) {
-  const [name, setName] = useState("");
-  const inputRef = useRef();
-  
-  const y = currentDate.getFullYear();
-  const m = currentDate.getMonth() + 1;
-  const monthName = getMonthName(y, m);
-
-  const handleAdd = () => {
-    const n = name.trim();
-    if (!n) return;
-    onAdd(n);
-    setName("");
-    inputRef.current?.focus();
-  };
-
-  return (
-    <div className="section-card">
-      <h3>Team TAs</h3>
-      <div className="emp-grid">
-        {employees.map((emp, ei) => {
-          const pal = getPal(ei);
-          const total = formatDuration(getTotalMins(emp.id, entries));
-          const currentMonthHrs = formatDuration(getMonthMins(emp.id, y, m, entries));
-          const init = emp.name.split(" ").map((w) => w[0]).join("").toUpperCase().slice(0, 2);
-          
-          return (
-            <div key={emp.id} className="emp-card">
-              <div className="emp-initials" style={{ background: pal.bg, color: pal.fg }}>{init}</div>
-              <div className="emp-info">
-                <div className="emp-info-name">{emp.name}</div>
-                <div className="emp-info-hrs">{total} total  ·  {monthName.slice(0, 3)}: {currentMonthHrs}</div>
-              </div>
-              <button className="emp-del" onClick={() => onDelete(emp.id)} title="Remove">×</button>
-            </div>
-          );
-        })}
-      </div>
-      <div className="add-emp-row">
-        <input
-          ref={inputRef}
-          type="text"
-          placeholder="New TA name..."
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-        />
-        <button className="add-btn" onClick={handleAdd}>+ Add</button>
-      </div>
-    </div>
-  );
-}
-
-function SummaryView({ employees, entries, currentDate, interval }) {
-  const y = currentDate.getFullYear();
-  const m = currentDate.getMonth() + 1;
-  const monthName = getMonthName(y, m);
-  const [selectedIds, setSelectedIds] = useState(() => new Set(employees.map(e => e.id)));
-
-  // Keep selectedIds in sync if employees change
-  useEffect(() => {
-    setSelectedIds(new Set(employees.map(e => e.id)));
-  }, [employees.length]);
-
-  const toggleSelect = (id) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleAll = () => {
-    if (selectedIds.size === employees.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(employees.map(e => e.id)));
-  };
-
-  const selected = employees.filter(e => selectedIds.has(e.id));
-
-  const totalAllMins = selected.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
-  const curMMins = selected.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
-  const maxMins = Math.max(1, ...employees.map((e) => getTotalMins(e.id, entries)));
-
-  const exportSummaryCSV = () => {
-    const rows = [["Name", `${monthName} Hours`, "Total Hours"]];
-    for (const emp of selected) {
-      rows.push([emp.name, formatDuration(getMonthMins(emp.id, y, m, entries)), formatDuration(getTotalMins(emp.id, entries))]);
-    }
-    if (selected.length > 1) {
-      const selTotalMins = selected.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
-      const selMonthMins = selected.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
-      rows.push(["Total", formatDuration(selMonthMins), formatDuration(selTotalMins)]);
-    }
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
-    a.download = "time_tracker_summary.csv";
-    a.click();
-  };
-
-  const exportFullCSV = () => {
-    const selSet = new Set(selected.map(e => e.id));
-    const rows = [["Name", "Year", "Month", "Day", "From", "To", "Duration"]];
-    for (const k in entries) {
-      if (entries[k] && Object.keys(entries[k]).length > 0) {
-        const [sy, sm, sd, timeSlot] = k.split('-');
-        const moName = getMonthName(parseInt(sy), parseInt(sm));
-        for (const eid in entries[k]) {
-          if (!selSet.has(Number(eid))) continue;
-          const emp = employees.find((e) => e.id === Number(eid));
-          const durMins = entries[k][eid].duration;
-          const [fh, fm] = timeSlot.split(':').map(Number);
-          const endTotal = fh * 60 + fm + durMins;
-          const toTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
-          if (emp) rows.push([emp.name, sy, moName, sd, timeSlot, toTime, formatDuration(durMins)]);
-        }
-      }
-    }
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
-    a.download = "time_tracker_full_export.csv";
-    a.click();
-  };
-
-  return (
-    <>
-      <div className="stats-row">
-        <div className="stat-card">
-          <div className="stat-label">Selected TAs</div>
-          <div className="stat-val">{selected.length}<span style={{ fontSize: 14, color: '#888', fontWeight: 400 }}> / {employees.length}</span></div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Total hours logged</div>
-          <div className="stat-val">{formatDuration(totalAllMins)}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">{monthName} hours</div>
-          <div className="stat-val">{formatDuration(curMMins)}</div>
-        </div>
-      </div>
-
-      <div className="sum-table-wrap">
-        <table className="sum-table">
-          <thead>
-            <tr>
-              <th style={{ width: 36 }}>
-                <input 
-                  type="checkbox" 
-                  checked={selectedIds.size === employees.length} 
-                  onChange={toggleAll}
-                  style={{ cursor: 'pointer' }}
-                />
-              </th>
-              <th>Name</th>
-              <th>{monthName}</th>
-              <th>Total Hours</th>
-            </tr>
-          </thead>
-          <tbody>
-            {employees.map((emp, ei) => {
-              const pal = getPal(ei);
-              const totalM = getTotalMins(emp.id, entries);
-              const monthM = getMonthMins(emp.id, y, m, entries);
-              const barW = Math.round((totalM / maxMins) * 100);
-              const checked = selectedIds.has(emp.id);
-              return (
-                <tr key={emp.id} style={{ opacity: checked ? 1 : 0.45 }}>
-                  <td>
-                    <input 
-                      type="checkbox" 
-                      checked={checked} 
-                      onChange={() => toggleSelect(emp.id)}
-                      style={{ cursor: 'pointer' }}
-                    />
-                  </td>
-                  <td>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div className="dot" style={{ background: pal.dot }} />
-                      <span style={{ fontWeight: 500 }}>{emp.name}</span>
-                    </div>
-                  </td>
-                  <td>{formatDuration(monthM)}</td>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{formatDuration(totalM)}</div>
-                    <div className="bar-bg">
-                      <div className="bar" style={{ width: `${barW}%`, background: pal.dot }} />
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td></td>
-              <td>{selected.length === employees.length ? 'All TAs' : `${selected.length} selected`}</td>
-              <td>{formatDuration(curMMins)}</td>
-              <td style={{ fontWeight: 600 }}>{formatDuration(totalAllMins)}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <div className="data-info">
-        <span>{selected.length === employees.length ? 'All' : `${selected.length}/${employees.length}`} selected for export</span>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="export-btn" onClick={exportSummaryCSV} disabled={selected.length === 0}>Export Summary</button>
-          <button className="export-btn" onClick={exportFullCSV} disabled={selected.length === 0}>Export Full</button>
-        </div>
-      </div>
-    </>
-  );
-}
+import { apiFetch } from '../lib/utils';
+import LoadingSpinner from '../components/LoadingSpinner';
+import Modal from '../components/Modal';
+import CalendarView from '../components/CalendarView';
+import TeamView from '../components/TeamView';
+import SummaryView from '../components/SummaryView';
 
 // ── Main App ─────────────────────────────────────────────────────────────────
 export default function App() {
@@ -455,12 +13,15 @@ export default function App() {
   const [saving, setSaving]         = useState(false);
   const [employees, setEmployees]   = useState([]);
   const [entries, setEntries]       = useState({});
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 2, 1)); // Default March 2026 based on original constraints
+  // currentDate will now represent the start of the week (Monday)
+  // Let's find the Monday of the current week for the default date (March 1, 2026 was a Sunday, so its Monday is Feb 23, 2026)
+  const [currentDate, setCurrentDate] = useState(new Date(2026, 1, 23));
   const [interval, setIntervalVal]  = useState(30);
   const [view, setView]             = useState("calendar");
   const [modal, setModal]           = useState(null);
   const [nextId, setNextId]         = useState(10);
   const [showJump, setShowJump]     = useState(false);
+  const [copiedDay, setCopiedDay]   = useState(null);
   const jumpRef = useRef();
 
   // Close month jump dropdown on outside click
@@ -515,7 +76,6 @@ export default function App() {
   const handleDeleteEmployee = async (id) => {
     if (!confirm("Remove this TA? Their logged hours will also be cleared.")) return;
     const updated = employees.filter((e) => e.id !== id);
-    // Clear their entries
     const updatedEntries = { ...entries };
     for (const k in updatedEntries) {
       if (updatedEntries[k][id]) {
@@ -526,9 +86,8 @@ export default function App() {
     setEntries(updatedEntries);
     await Promise.all([
       apiFetch("save_employees", { employees: updated }),
-      apiFetch("toggle_entry", { clear: true }), // handled via save_employees re-sync
+      apiFetch("toggle_entry", { clear: true }),
     ]);
-    // Save cleaned entries
     await fetch("/api/data", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -555,11 +114,63 @@ export default function App() {
     setSaving(false);
   };
 
-  const handlePrevMonth = () => {
-    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  const handleCopyDay = (d) => {
+    setCopiedDay({ y: currentDate.getFullYear(), m: currentDate.getMonth() + 1, d });
   };
-  const handleNextMonth = () => {
-    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+
+  const handlePasteDay = async (targetD) => {
+    if (!copiedDay) return;
+    const y = currentDate.getFullYear();
+    const m = currentDate.getMonth() + 1;
+    if (copiedDay.y === y && copiedDay.m === m && copiedDay.d === targetD) return;
+    
+    if (!confirm(`Paste entries from ${copiedDay.m}/${copiedDay.d} to ${m}/${targetD}? This will overwrite existing entries on the target day.`)) return;
+    
+    setSaving(true);
+    const updatedEntries = { ...entries };
+    
+    // Clear target day
+    for (const k in updatedEntries) {
+      if (k.startsWith(`${y}-${m}-${targetD}-`)) {
+        delete updatedEntries[k];
+      }
+    }
+    
+    // Copy from source day
+    const sourcePrefix = `${copiedDay.y}-${copiedDay.m}-${copiedDay.d}-`;
+    for (const k in entries) {
+      if (k.startsWith(sourcePrefix)) {
+        const slot = k.split('-').slice(3).join('-'); // handles potential extra hyphens though time should be HH:mm
+        const targetK = `${y}-${m}-${targetD}-${slot}`;
+        updatedEntries[targetK] = JSON.parse(JSON.stringify(entries[k]));
+      }
+    }
+    
+    setEntries(updatedEntries);
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_entries", payload: { entries: updatedEntries } }),
+    });
+    setSaving(false);
+  };
+
+  const handlePrevWeek = () => {
+    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 7));
+  };
+  const handleNextWeek = () => {
+    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 7));
+  };
+
+  const jumpToMonth = (y, m) => {
+    // Find the first day of the selected month
+    const firstDay = new Date(y, m, 1);
+    // Find the Monday of that week
+    const dow = firstDay.getDay(); // 0 is Sunday, 1 is Monday
+    const diff = (dow === 0 ? -6 : 1 - dow);
+    firstDay.setDate(firstDay.getDate() + diff);
+    setCurrentDate(firstDay);
+    setShowJump(false);
   };
 
   const handleIntervalChange = async (e) => {
@@ -572,17 +183,26 @@ export default function App() {
 
   if (loading) return (
     <>
-      <Head><title>Time Tracker</title></Head>
+      <Head><title>WORKLOAD TRACKER</title></Head>
       <LoadingSpinner />
     </>
   );
 
-  const displayMonth = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
+  const weekEnd = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate() + 6);
+  
+  let displayRange = "";
+  if (currentDate.getMonth() === weekEnd.getMonth()) {
+    displayRange = `${currentDate.toLocaleString('default', { month: 'short' })} ${currentDate.getDate()} - ${weekEnd.getDate()}, ${currentDate.getFullYear()}`;
+  } else if (currentDate.getFullYear() === weekEnd.getFullYear()) {
+    displayRange = `${currentDate.toLocaleString('default', { month: 'short' })} ${currentDate.getDate()} - ${weekEnd.toLocaleString('default', { month: 'short' })} ${weekEnd.getDate()}, ${currentDate.getFullYear()}`;
+  } else {
+    displayRange = `${currentDate.toLocaleString('default', { month: 'short' })} ${currentDate.getFullYear()} - ${weekEnd.toLocaleString('default', { month: 'short' })} ${weekEnd.getFullYear()}`;
+  }
 
   return (
     <>
       <Head>
-        <title>Time Tracker</title>
+        <title>WORKLOAD TRACKER</title>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -592,55 +212,62 @@ export default function App() {
         {/* Top bar */}
         <div className="topbar">
           <div className="topbar-left">
-            <span className="title">Time Tracker</span>
+            <span className="title">WORKLOAD TRACKER</span>
             {saving && <span className="saving-badge">Saving...</span>}
             
             <div className="controls">
-              <div className="month-nav">
-                <button className="nav-arrow" onClick={handlePrevMonth}>&#8249;</button>
-                <div className="month-picker-wrap" ref={jumpRef}>
-                  <span className="month-label" onClick={() => setShowJump(s => !s)}>
-                    {displayMonth} <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
-                  </span>
-                  {showJump && (
-                    <div className="month-jump open">
-                      <select 
-                        value={currentDate.getMonth()} 
-                        onChange={(e) => {
-                          setCurrentDate(new Date(currentDate.getFullYear(), parseInt(e.target.value), 1));
-                          setShowJump(false);
-                        }}
-                        className="jump-select"
-                      >
-                        {Array.from({length: 12}, (_, i) => (
-                          <option key={i} value={i}>{new Date(2000, i).toLocaleString('default', {month: 'long'})}</option>
-                        ))}
-                      </select>
-                      <select 
-                        value={currentDate.getFullYear()} 
-                        onChange={(e) => {
-                          setCurrentDate(new Date(parseInt(e.target.value), currentDate.getMonth(), 1));
-                          setShowJump(false);
-                        }}
-                        className="jump-select"
-                      >
-                        {Array.from({length: 11}, (_, i) => 2020 + i).map(yr => (
-                          <option key={yr} value={yr}>{yr}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-                <button className="nav-arrow" onClick={handleNextMonth}>&#8250;</button>
-              </div>
-              
-              <select className="interval-picker" value={interval} onChange={handleIntervalChange}>
-                <option value={15}>15m slots</option>
-                <option value={30}>30m slots</option>
-                <option value={60}>1h slots</option>
-              </select>
+              {view === "calendar" && (
+                <>
+                  <div className="month-picker-wrap" ref={jumpRef}>
+                    <button 
+                      className="vbtn" 
+                      onClick={() => setShowJump(s => !s)} 
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#fff', border: '1px solid #dde3eb' }}
+                    >
+                      <span style={{ fontWeight: 600, color: '#1E3A5F' }}>
+                        {currentDate.toLocaleString('default', { month: 'short', year: 'numeric' })}
+                      </span>
+                      <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
+                    </button>
+                    {showJump && (
+                      <div className="month-jump open" style={{ top: '100%', left: 0, transform: 'none' }}>
+                        <select 
+                          value={currentDate.getMonth()} 
+                          onChange={(e) => jumpToMonth(currentDate.getFullYear(), parseInt(e.target.value))}
+                          className="jump-select"
+                        >
+                          {Array.from({length: 12}, (_, i) => (
+                            <option key={i} value={i}>{new Date(2000, i).toLocaleString('default', {month: 'long'})}</option>
+                          ))}
+                        </select>
+                        <select 
+                          value={currentDate.getFullYear()} 
+                          onChange={(e) => jumpToMonth(parseInt(e.target.value), currentDate.getMonth())}
+                          className="jump-select"
+                        >
+                          {Array.from({length: 11}, (_, i) => 2020 + i).map(yr => (
+                            <option key={yr} value={yr}>{yr}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
 
-              <button className="clear-all-btn" onClick={handleClearAll}>Clear All</button>
+                  <div className="month-nav">
+                    <button className="nav-arrow" onClick={handlePrevWeek}>&#8249;</button>
+                    <span className="month-label" style={{ minWidth: 140, cursor: 'default' }}>
+                      {displayRange}
+                    </span>
+                    <button className="nav-arrow" onClick={handleNextWeek}>&#8250;</button>
+                  </div>
+                  
+                  <select className="interval-picker" value={interval} onChange={handleIntervalChange}>
+                    <option value={15}>15m slots</option>
+                    <option value={30}>30m slots</option>
+                    <option value={60}>1h slots</option>
+                  </select>
+                </>
+              )}
             </div>
           </div>
           <div className="view-btns">
@@ -661,6 +288,9 @@ export default function App() {
               employees={employees}
               entries={entries}
               onCellClick={(y, m, d, slot) => setModal({ y, m, day: d, slot })}
+              copiedDay={copiedDay}
+              onCopyDay={handleCopyDay}
+              onPasteDay={handlePasteDay}
             />
           )}
           {view === "summary" && (
@@ -669,6 +299,7 @@ export default function App() {
               entries={entries} 
               currentDate={currentDate} 
               interval={interval} 
+              onClearAll={handleClearAll}
             />
           )}
           {view === "TA" && (
@@ -732,9 +363,15 @@ export default function App() {
         .cal-header, .cal-body { display: grid; }
         .cal-body { grid-auto-rows: 36px; }
         .cal-header { position: sticky; top: 0; z-index: 2; background: #f0f4f8; }
-        .ch { background: #f0f4f8; padding: 8px 4px; text-align: center; font-size: 11px; font-weight: 600; color: #666; border-right: 1px solid #e8eef5; border-bottom: 1px solid #dde3eb; }
+        .ch { background: #f0f4f8; padding: 6px 2px; text-align: center; font-size: 11px; font-weight: 600; color: #666; border-right: 1px solid #e8eef5; border-bottom: 1px solid #dde3eb; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 4px; }
         .ch.wkend { color: #993C1D; background: #fff4f0; }
         .ch.corner { border-radius: 14px 0 0 0; }
+        .ch-actions { display: flex; gap: 2px; opacity: 0; transition: opacity .2s; }
+        .ch:hover .ch-actions { opacity: 1; }
+        .ch-btn { background: #fff; border: 1px solid #dde3eb; border-radius: 4px; padding: 2px 4px; font-size: 9px; cursor: pointer; color: #555; }
+        .ch-btn:hover { background: #e8eef5; color: #1E3A5F; border-color: #cbd5e1; }
+        .ch-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .ch-btn.active { background: #eef4ff; color: #378ADD; border-color: #378ADD; }
         .time-col { background: #f8f9fb; padding: 5px 8px; text-align: right; font-size: 11px; color: #aaa; white-space: nowrap; border-right: 1px solid #eee; border-bottom: 1px solid #f0f0f0; }
         .day-cell { position: relative; background: #fff; cursor: pointer; border-right: 1px solid #f0f0f0; border-bottom: 1px solid #f0f0f0; transition: background .1s; }
         .day-cell:hover { background: #eef4ff; }
