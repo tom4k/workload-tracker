@@ -187,6 +187,37 @@ export default function App() {
     setSaving(false);
   };
 
+  const handleEditEntry = async (oldK, empId, newDateStr, newStartTime, newDurationMins) => {
+    // newDateStr is 'YYYY-MM-DD'
+    const [y, m, d] = newDateStr.split('-');
+    const mNum = parseInt(m, 10);
+    const dNum = parseInt(d, 10);
+    const newK = `${y}-${mNum}-${dNum}-${newStartTime}`;
+    
+    setSaving(true);
+    const updatedEntries = { ...entries };
+    
+    // Remove old entry
+    if (updatedEntries[oldK] && updatedEntries[oldK][empId]) {
+      delete updatedEntries[oldK][empId];
+      if (Object.keys(updatedEntries[oldK]).length === 0) {
+        delete updatedEntries[oldK];
+      }
+    }
+    
+    // Add new entry
+    if (!updatedEntries[newK]) updatedEntries[newK] = {};
+    updatedEntries[newK][empId] = { duration: newDurationMins };
+    
+    setEntries(updatedEntries);
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_entries", payload: { entries: updatedEntries } }),
+    });
+    setSaving(false);
+  };
+
   const handleDeleteEntry = async (k, empId) => {
     if (!confirm("Are you sure you want to delete this entry?")) return;
     setSaving(true);
@@ -360,6 +391,7 @@ export default function App() {
               entries={entries}
               interval={interval}
               onAddEntry={handleAddCustomEntry}
+              onEditEntry={handleEditEntry}
               onDeleteEntry={handleDeleteEntry}
             />
           )}

@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { getPal, formatDuration, getMonthName, generateTimeSlots } from '../lib/utils';
 
-export default function TableView({ employees, entries, interval, onAddEntry, onDeleteEntry }) {
+export default function TableView({ employees, entries, interval, onAddEntry, onEditEntry, onDeleteEntry }) {
   const todayStr = new Date().toISOString().split('T')[0];
   const [formData, setFormData] = useState({
     date: todayStr,
@@ -12,6 +12,9 @@ export default function TableView({ employees, entries, interval, onAddEntry, on
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
+  
+  const [editingRow, setEditingRow] = useState(null);
+  const [editTimes, setEditTimes] = useState({ start: '', end: '' });
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -401,26 +404,78 @@ export default function TableView({ employees, entries, interval, onAddEntry, on
                       </div>
                     </td>
                     <td style={{ padding: '10px 16px', fontSize: 13, color: '#555', fontFamily: 'monospace', textAlign: 'center' }}>
-                      {entry.timeSlot} — {entry.toTime}
+                      {editingRow === `${entry.k}-${entry.eid}` ? (
+                        <div style={{ display: 'flex', gap: '4px', justifyContent: 'center', alignItems: 'center' }}>
+                          <input type="time" value={editTimes.start} onChange={e => setEditTimes({...editTimes, start: e.target.value})} className="tv-input" style={{ width: '90px', height: '28px', padding: '0 6px' }} />
+                          <span style={{color: '#999'}}>-</span>
+                          <input type="time" value={editTimes.end} onChange={e => setEditTimes({...editTimes, end: e.target.value})} className="tv-input" style={{ width: '90px', height: '28px', padding: '0 6px' }} />
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                          <span>{entry.timeSlot} — {entry.toTime}</span>
+                          <button 
+                            title="Edit Time"
+                            onClick={() => { 
+                              setEditingRow(`${entry.k}-${entry.eid}`); 
+                              setEditTimes({ start: entry.timeSlot, end: entry.toTime }); 
+                            }} 
+                            style={{ 
+                              background: 'none', border: 'none', cursor: 'pointer', color: '#999', 
+                              padding: '2px', display: 'flex', alignItems: 'center' 
+                            }}
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M12 20h9"></path>
+                              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                            </svg>
+                          </button>
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '10px 16px', fontSize: 13, fontWeight: 500, textAlign: 'right', color: '#1E3A5F' }}>
-                      {formatDuration(entry.durMins)}
+                      {editingRow === `${entry.k}-${entry.eid}` ? <span style={{color:'#ccc'}}>-</span> : formatDuration(entry.durMins)}
                     </td>
                     <td style={{ padding: '10px 16px', textAlign: 'center' }}>
-                      <button 
-                        className="emp-del" 
-                        title="Delete entry"
-                        onClick={() => onDeleteEntry(entry.k, entry.eid)}
-                        style={{ padding: '2px 6px', fontSize: 16 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
-                          <path d="M3 6h18"></path>
-                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                          <line x1="10" y1="11" x2="10" y2="17"></line>
-                          <line x1="14" y1="11" x2="14" y2="17"></line>
-                        </svg>
-                      </button>
+                      {editingRow === `${entry.k}-${entry.eid}` ? (
+                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
+                          <button 
+                            type="button"
+                            onClick={() => {
+                              const [sh, sm] = editTimes.start.split(':').map(Number);
+                              const [eh, em] = editTimes.end.split(':').map(Number);
+                              const dur = (eh * 60 + em) - (sh * 60 + sm);
+                              if (dur <= 0) { alert('End time must be after start time.'); return; }
+                              onEditEntry(entry.k, entry.eid, entry.dateStr, editTimes.start, dur);
+                              setEditingRow(null);
+                            }} 
+                            style={{ background: '#e6f4ea', color: '#137333', border: '1px solid #ceead6', borderRadius: '4px', padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+                          >
+                            Save
+                          </button>
+                          <button 
+                            type="button"
+                            onClick={() => setEditingRow(null)} 
+                            style={{ background: '#f8f9fa', color: '#555', border: '1px solid #dde3eb', borderRadius: '4px', padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button 
+                          className="emp-del" 
+                          title="Delete entry"
+                          onClick={() => onDeleteEntry(entry.k, entry.eid)}
+                          style={{ padding: '2px 6px', fontSize: 16 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+                            <path d="M3 6h18"></path>
+                            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+                            <line x1="10" y1="11" x2="10" y2="17"></line>
+                            <line x1="14" y1="11" x2="14" y2="17"></line>
+                          </svg>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
