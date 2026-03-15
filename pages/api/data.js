@@ -43,11 +43,7 @@ export default async function handler(req, res) {
     }
 
     return res.json({
-      employees: employees || [
-        { id: 1, name: "Tom" },
-        { id: 2, name: "Sarah" },
-        { id: 3, name: "Mike" },
-      ],
+      employees: employees || [],
       entries,
       settings: settings || { interval },
     });

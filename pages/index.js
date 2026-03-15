@@ -251,7 +251,7 @@ function TeamView({ employees, entries, currentDate, interval, onAdd, onDelete }
 
   return (
     <div className="section-card">
-      <h3>Team members</h3>
+      <h3>Team TAs</h3>
       <div className="emp-grid">
         {employees.map((emp, ei) => {
           const pal = getPal(ei);
@@ -275,7 +275,7 @@ function TeamView({ employees, entries, currentDate, interval, onAdd, onDelete }
         <input
           ref={inputRef}
           type="text"
-          placeholder="New employee name..."
+          placeholder="New TA name..."
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
@@ -290,29 +290,72 @@ function SummaryView({ employees, entries, currentDate, interval }) {
   const y = currentDate.getFullYear();
   const m = currentDate.getMonth() + 1;
   const monthName = getMonthName(y, m);
+  const [selectedIds, setSelectedIds] = useState(() => new Set(employees.map(e => e.id)));
 
-  const totalAllMins = employees.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
-  const curMMins = employees.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
+  // Keep selectedIds in sync if employees change
+  useEffect(() => {
+    setSelectedIds(new Set(employees.map(e => e.id)));
+  }, [employees.length]);
+
+  const toggleSelect = (id) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (selectedIds.size === employees.length) setSelectedIds(new Set());
+    else setSelectedIds(new Set(employees.map(e => e.id)));
+  };
+
+  const selected = employees.filter(e => selectedIds.has(e.id));
+
+  const totalAllMins = selected.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
+  const curMMins = selected.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
   const maxMins = Math.max(1, ...employees.map((e) => getTotalMins(e.id, entries)));
 
-  const exportCSV = () => {
-    const rows = [["Employee", "Year", "Month", "Day", "Time Slot", "Duration (Hours)"]];
-    
+  const exportSummaryCSV = () => {
+    const rows = [["Name", `${monthName} Hours`, "Total Hours"]];
+    for (const emp of selected) {
+      rows.push([emp.name, formatDuration(getMonthMins(emp.id, y, m, entries)), formatDuration(getTotalMins(emp.id, entries))]);
+    }
+    if (selected.length > 1) {
+      const selTotalMins = selected.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
+      const selMonthMins = selected.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
+      rows.push(["Total", formatDuration(selMonthMins), formatDuration(selTotalMins)]);
+    }
+    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
+    a.download = "time_tracker_summary.csv";
+    a.click();
+  };
+
+  const exportFullCSV = () => {
+    const selSet = new Set(selected.map(e => e.id));
+    const rows = [["Name", "Year", "Month", "Day", "From", "To", "Duration"]];
     for (const k in entries) {
       if (entries[k] && Object.keys(entries[k]).length > 0) {
         const [sy, sm, sd, timeSlot] = k.split('-');
         const moName = getMonthName(parseInt(sy), parseInt(sm));
         for (const eid in entries[k]) {
+          if (!selSet.has(Number(eid))) continue;
           const emp = employees.find((e) => e.id === Number(eid));
-          const durHours = entries[k][eid].duration / 60;
-          if (emp) rows.push([emp.name, sy, moName, sd, timeSlot, durHours]);
+          const durMins = entries[k][eid].duration;
+          const [fh, fm] = timeSlot.split(':').map(Number);
+          const endTotal = fh * 60 + fm + durMins;
+          const toTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+          if (emp) rows.push([emp.name, sy, moName, sd, timeSlot, toTime, formatDuration(durMins)]);
         }
       }
     }
     const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
-    a.download = "time_tracker_export.csv";
+    a.download = "time_tracker_full_export.csv";
     a.click();
   };
 
@@ -320,8 +363,8 @@ function SummaryView({ employees, entries, currentDate, interval }) {
     <>
       <div className="stats-row">
         <div className="stat-card">
-          <div className="stat-label">Team members</div>
-          <div className="stat-val">{employees.length}</div>
+          <div className="stat-label">Selected TAs</div>
+          <div className="stat-val">{selected.length}<span style={{ fontSize: 14, color: '#888', fontWeight: 400 }}> / {employees.length}</span></div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Total hours logged</div>
@@ -337,7 +380,15 @@ function SummaryView({ employees, entries, currentDate, interval }) {
         <table className="sum-table">
           <thead>
             <tr>
-              <th>Employee</th>
+              <th style={{ width: 36 }}>
+                <input 
+                  type="checkbox" 
+                  checked={selectedIds.size === employees.length} 
+                  onChange={toggleAll}
+                  style={{ cursor: 'pointer' }}
+                />
+              </th>
+              <th>Name</th>
               <th>{monthName}</th>
               <th>Total Hours</th>
             </tr>
@@ -348,8 +399,17 @@ function SummaryView({ employees, entries, currentDate, interval }) {
               const totalM = getTotalMins(emp.id, entries);
               const monthM = getMonthMins(emp.id, y, m, entries);
               const barW = Math.round((totalM / maxMins) * 100);
+              const checked = selectedIds.has(emp.id);
               return (
-                <tr key={emp.id}>
+                <tr key={emp.id} style={{ opacity: checked ? 1 : 0.45 }}>
+                  <td>
+                    <input 
+                      type="checkbox" 
+                      checked={checked} 
+                      onChange={() => toggleSelect(emp.id)}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  </td>
                   <td>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <div className="dot" style={{ background: pal.dot }} />
@@ -369,7 +429,8 @@ function SummaryView({ employees, entries, currentDate, interval }) {
           </tbody>
           <tfoot>
             <tr>
-              <td>All employees</td>
+              <td></td>
+              <td>{selected.length === employees.length ? 'All TAs' : `${selected.length} selected`}</td>
               <td>{formatDuration(curMMins)}</td>
               <td style={{ fontWeight: 600 }}>{formatDuration(totalAllMins)}</td>
             </tr>
@@ -378,8 +439,11 @@ function SummaryView({ employees, entries, currentDate, interval }) {
       </div>
 
       <div className="data-info">
-        <span>All data stored in Vercel KV (shared across all users)</span>
-        <button className="export-btn" onClick={exportCSV}>Export CSV</button>
+        <span>{selected.length === employees.length ? 'All' : `${selected.length}/${employees.length}`} selected for export</span>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="export-btn" onClick={exportSummaryCSV} disabled={selected.length === 0}>Export Summary</button>
+          <button className="export-btn" onClick={exportFullCSV} disabled={selected.length === 0}>Export Full</button>
+        </div>
       </div>
     </>
   );
@@ -396,6 +460,20 @@ export default function App() {
   const [view, setView]             = useState("calendar");
   const [modal, setModal]           = useState(null);
   const [nextId, setNextId]         = useState(10);
+  const [showJump, setShowJump]     = useState(false);
+  const jumpRef = useRef();
+
+  // Close month jump dropdown on outside click
+  useEffect(() => {
+    if (!showJump) return;
+    const handler = (e) => {
+      if (jumpRef.current && !jumpRef.current.contains(e.target)) {
+        setShowJump(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showJump]);
 
   // Load data on mount
   useEffect(() => {
@@ -435,7 +513,7 @@ export default function App() {
   };
 
   const handleDeleteEmployee = async (id) => {
-    if (!confirm("Remove this employee? Their logged hours will also be cleared.")) return;
+    if (!confirm("Remove this TA? Their logged hours will also be cleared.")) return;
     const updated = employees.filter((e) => e.id !== id);
     // Clear their entries
     const updatedEntries = { ...entries };
@@ -458,9 +536,30 @@ export default function App() {
     });
   };
 
-  const handleMonthChange = (e) => {
-    const [y, m] = e.target.value.split('-');
-    setCurrentDate(new Date(parseInt(y), parseInt(m) - 1, 1));
+  const handleClearAll = async () => {
+    const pwd = prompt("Enter admin password to clear all data:");
+    if (pwd !== "clearall@123456789") {
+      if (pwd !== null) alert("Incorrect password.");
+      return;
+    }
+    if (!confirm("This will permanently delete ALL entries and TAs. Are you sure?")) return;
+    setSaving(true);
+    await Promise.all([
+      apiFetch("clear_entries", {}),
+      apiFetch("save_employees", { employees: [] }),
+      apiFetch("save_settings", { settings: { interval: 30 } }),
+    ]);
+    setEntries({});
+    setEmployees([]);
+    setIntervalVal(30);
+    setSaving(false);
+  };
+
+  const handlePrevMonth = () => {
+    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  };
+  const handleNextMonth = () => {
+    setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
   };
 
   const handleIntervalChange = async (e) => {
@@ -478,7 +577,7 @@ export default function App() {
     </>
   );
 
-  const monthValue = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;
+  const displayMonth = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
 
   return (
     <>
@@ -497,22 +596,55 @@ export default function App() {
             {saving && <span className="saving-badge">Saving...</span>}
             
             <div className="controls">
-              <input 
-                type="month" 
-                value={monthValue} 
-                onChange={handleMonthChange} 
-                className="date-picker"
-              />
+              <div className="month-nav">
+                <button className="nav-arrow" onClick={handlePrevMonth}>&#8249;</button>
+                <div className="month-picker-wrap" ref={jumpRef}>
+                  <span className="month-label" onClick={() => setShowJump(s => !s)}>
+                    {displayMonth} <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
+                  </span>
+                  {showJump && (
+                    <div className="month-jump open">
+                      <select 
+                        value={currentDate.getMonth()} 
+                        onChange={(e) => {
+                          setCurrentDate(new Date(currentDate.getFullYear(), parseInt(e.target.value), 1));
+                          setShowJump(false);
+                        }}
+                        className="jump-select"
+                      >
+                        {Array.from({length: 12}, (_, i) => (
+                          <option key={i} value={i}>{new Date(2000, i).toLocaleString('default', {month: 'long'})}</option>
+                        ))}
+                      </select>
+                      <select 
+                        value={currentDate.getFullYear()} 
+                        onChange={(e) => {
+                          setCurrentDate(new Date(parseInt(e.target.value), currentDate.getMonth(), 1));
+                          setShowJump(false);
+                        }}
+                        className="jump-select"
+                      >
+                        {Array.from({length: 11}, (_, i) => 2020 + i).map(yr => (
+                          <option key={yr} value={yr}>{yr}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <button className="nav-arrow" onClick={handleNextMonth}>&#8250;</button>
+              </div>
               
               <select className="interval-picker" value={interval} onChange={handleIntervalChange}>
                 <option value={15}>15m slots</option>
                 <option value={30}>30m slots</option>
                 <option value={60}>1h slots</option>
               </select>
+
+              <button className="clear-all-btn" onClick={handleClearAll}>Clear All</button>
             </div>
           </div>
           <div className="view-btns">
-            {["calendar", "summary", "employees"].map((v) => (
+            {["calendar", "summary", "TA"].map((v) => (
               <button key={v} className={`vbtn ${view === v ? "active" : ""}`} onClick={() => setView(v)}>
                 {v.charAt(0).toUpperCase() + v.slice(1)}
               </button>
@@ -539,7 +671,7 @@ export default function App() {
               interval={interval} 
             />
           )}
-          {view === "employees" && (
+          {view === "TA" && (
             <TeamView 
               employees={employees} 
               entries={entries} 
@@ -573,9 +705,21 @@ export default function App() {
         .title { font-size: 20px; font-weight: 600; color: #1E3A5F; letter-spacing: -0.3px; }
         .saving-badge { font-size: 12px; color: #1D9E75; background: #E1F5EE; padding: 3px 10px; border-radius: 20px; }
         
-        .controls { display: flex; gap: 8px; }
-        .date-picker, .interval-picker { padding: 6px 12px; border-radius: 8px; border: 1px solid #dde3eb; font-size: 13px; background: #fff; color: #555; cursor: pointer; transition: all .15s; font-family: inherit; outline: none; }
-        .date-picker:focus, .interval-picker:focus { border-color: #378ADD; box-shadow: 0 0 0 2px rgba(55,138,221,.1); }
+        .controls { display: flex; gap: 8px; align-items: center; }
+        .month-nav { display: flex; align-items: center; gap: 4px; background: #fff; border: 1px solid #dde3eb; border-radius: 10px; padding: 2px; }
+        .nav-arrow { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border: none; background: transparent; cursor: pointer; font-size: 20px; color: #555; border-radius: 8px; transition: all .15s; font-family: inherit; }
+        .nav-arrow:hover { background: #e8eef5; color: #1E3A5F; }
+        .month-label { font-size: 13px; font-weight: 600; color: #1E3A5F; padding: 0 8px; min-width: 120px; text-align: center; user-select: none; cursor: pointer; }
+        .month-label:hover { color: #378ADD; }
+        .month-picker-wrap { position: relative; }
+        .month-jump { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 8px; background: #fff; border: 1px solid #dde3eb; border-radius: 10px; padding: 10px; gap: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12); z-index: 100; flex-direction: row; }
+        .month-jump.open { display: flex; }
+        .jump-select { padding: 6px 10px; border: 1px solid #dde3eb; border-radius: 8px; font-size: 13px; font-family: inherit; outline: none; cursor: pointer; background: #f8f9fb; color: #333; }
+        .jump-select:focus { border-color: #378ADD; }
+        .interval-picker { padding: 6px 12px; border-radius: 8px; border: 1px solid #dde3eb; font-size: 13px; background: #fff; color: #555; cursor: pointer; transition: all .15s; font-family: inherit; outline: none; }
+        .interval-picker:focus { border-color: #378ADD; box-shadow: 0 0 0 2px rgba(55,138,221,.1); }
+        .clear-all-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid #e24b4a; font-size: 12px; background: #fff; color: #e24b4a; cursor: pointer; transition: all .15s; font-family: inherit; font-weight: 500; }
+        .clear-all-btn:hover { background: #e24b4a; color: #fff; }
 
         .view-btns { display: flex; gap: 4px; background: #e2e9f0; border-radius: 10px; padding: 3px; }
         .vbtn { padding: 6px 14px; border-radius: 8px; border: none; font-size: 13px; background: transparent; color: #555; cursor: pointer; transition: all .15s; font-family: inherit; }
