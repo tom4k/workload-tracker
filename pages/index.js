@@ -161,7 +161,7 @@ export default function App() {
     setSaving(false);
   };
 
-  const handleAddCustomEntry = async (dateStr, empId, startTime, durationMins) => {
+  const handleAddCustomEntry = async (dateStr, empIds, startTime, durationMins) => {
     // dateStr is 'YYYY-MM-DD'
     const [y, m, d] = dateStr.split('-');
     const mNum = parseInt(m, 10);
@@ -171,7 +171,12 @@ export default function App() {
     setSaving(true);
     const updatedEntries = { ...entries };
     if (!updatedEntries[k]) updatedEntries[k] = {};
-    updatedEntries[k][empId] = { duration: durationMins };
+    
+    // Support array of IDs or fallback to single ID
+    const ids = Array.isArray(empIds) ? empIds : [empIds];
+    ids.forEach(id => {
+      updatedEntries[k][id] = { duration: durationMins };
+    });
     
     setEntries(updatedEntries);
     await fetch("/api/data", {

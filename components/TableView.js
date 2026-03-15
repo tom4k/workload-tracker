@@ -1,14 +1,27 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { getPal, formatDuration, getMonthName, generateTimeSlots } from '../lib/utils';
 
 export default function TableView({ employees, entries, interval, onAddEntry, onDeleteEntry }) {
   const todayStr = new Date().toISOString().split('T')[0];
   const [formData, setFormData] = useState({
     date: todayStr,
-    empId: '',
+    empIds: [],
     startTime: '09:00',
     endTime: '10:00',
   });
+
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
@@ -63,8 +76,8 @@ export default function TableView({ employees, entries, interval, onAddEntry, on
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!formData.empId || !formData.date || !formData.startTime || !formData.endTime) {
-      alert("Please fill in all fields.");
+    if (formData.empIds.length === 0 || !formData.date || !formData.startTime || !formData.endTime) {
+      alert("Please fill in all fields and select at least one TA.");
       return;
     }
     
@@ -80,7 +93,7 @@ export default function TableView({ employees, entries, interval, onAddEntry, on
       return;
     }
 
-    onAddEntry(formData.date, Number(formData.empId), formData.startTime, durationMins);
+    onAddEntry(formData.date, formData.empIds, formData.startTime, durationMins);
     
     // Optional: Reset just the times or keep them for quick sequential entry
     setFormData(prev => ({ ...prev, startTime: formData.endTime, endTime: '' }));
@@ -131,20 +144,131 @@ export default function TableView({ employees, entries, interval, onAddEntry, on
             />
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: '140px' }}>
-            <label style={{ fontSize: 12, color: '#555', fontWeight: 600 }}>TA Name</label>
-            <select 
-              className="tv-input"
-              value={formData.empId}
-              onChange={e => setFormData({...formData, empId: e.target.value})}
-              required
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: '180px', position: 'relative' }} ref={dropdownRef}>
+            <label style={{ fontSize: 12, color: '#555', fontWeight: 600 }}>TAs</label>
+            
+            <div 
+              className="tv-input" 
+              onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+              style={{ 
+                minHeight: '38px', 
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: '#fff',
+                padding: '0 12px'
+              }}
             >
-              <option value="" disabled>Select TA...</option>
-              {employees.map(e => (
-                <option key={e.id} value={e.id}>{e.name}</option>
-              ))}
-            </select>
+              <span style={{ fontSize: 13, color: formData.empIds.length ? '#111' : '#777', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {formData.empIds.length === 0 
+                  ? 'Select TAs...' 
+                  : formData.empIds.length === 1 
+                    ? employees.find(e => e.id === formData.empIds[0])?.name || `${formData.empIds.length} TA Selected`
+                    : `${formData.empIds.length} TAs Selected`}
+              </span>
+              <span style={{ fontSize: 10, color: '#999', transform: isDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s', userSelect: 'none' }}>▼</span>
+            </div>
+
+            {isDropdownOpen && (
+              <div style={{
+                position: 'absolute',
+                top: 'calc(100% + 4px)',
+                left: 0,
+                right: 0,
+                background: '#fff',
+                border: '1px solid #dde3eb',
+                borderRadius: '8px',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+                maxHeight: '200px',
+                overflowY: 'auto',
+                zIndex: 100,
+                padding: '8px 0'
+              }}>
+                {employees.length === 0 && <div style={{ padding: '8px 12px', fontSize: 13, color: '#999' }}>No TAs available</div>}
+                {employees.map(e => {
+                  const isSelected = formData.empIds.includes(e.id);
+                  return (
+                    <label 
+                      key={e.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '8px 12px',
+                        cursor: 'pointer',
+                        background: isSelected ? '#f5f9ff' : 'transparent',
+                        transition: 'background 0.1s'
+                      }}
+                      onMouseOver={ev => { if (!isSelected) ev.currentTarget.style.background = '#f8f9fa'; }}
+                      onMouseOut={ev => { if (!isSelected) ev.currentTarget.style.background = 'transparent'; }}
+                    >
+                      <input 
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(ev) => {
+                          if (ev.target.checked) {
+                            setFormData({...formData, empIds: [...formData.empIds, e.id]});
+                          } else {
+                            setFormData({...formData, empIds: formData.empIds.filter(id => id !== e.id)});
+                          }
+                        }}
+                        style={{ margin: 0, cursor: 'pointer' }}
+                      />
+                      <span style={{ fontSize: 13, color: '#333', fontWeight: isSelected ? 500 : 400 }}>{e.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {/* Selected TA Chips */}
+          {formData.empIds.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', width: '100%', marginTop: '4px' }}>
+              {formData.empIds.map(id => {
+                const emp = employees.find(e => e.id === id);
+                if (!emp) return null;
+                return (
+                  <div 
+                    key={id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      background: '#e6f4ea',
+                      color: '#137333',
+                      border: '1px solid #ceead6',
+                      padding: '2px 8px',
+                      borderRadius: '12px',
+                      fontSize: 11,
+                      fontWeight: 500
+                    }}
+                  >
+                    {emp.name}
+                    <button 
+                      type="button"
+                      onClick={() => setFormData({...formData, empIds: formData.empIds.filter(eId => eId !== id)})}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#137333',
+                        cursor: 'pointer',
+                        padding: '0 2px',
+                        fontSize: 14,
+                        lineHeight: 1,
+                        opacity: 0.7
+                      }}
+                      onMouseOver={e => e.currentTarget.style.opacity = 1}
+                      onMouseOut={e => e.currentTarget.style.opacity = 0.7}
+                    >
+                      &times;
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: '100px' }}>
             <label style={{ fontSize: 12, color: '#555', fontWeight: 600 }}>Start Time</label>
