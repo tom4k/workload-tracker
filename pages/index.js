@@ -38,7 +38,15 @@ function generateTimeSlots(interval) {
 
 const getMonthName = (y, m) => new Date(y, m - 1, 1).toLocaleString('default', { month: 'long' });
 
-function getMonthHours(empId, y, m, entries) {
+function formatDuration(totalMins) {
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+function getMonthMins(empId, y, m, entries) {
   let n = 0;
   for (const k in entries) {
     if (entries[k] && entries[k][empId]) {
@@ -48,17 +56,17 @@ function getMonthHours(empId, y, m, entries) {
       }
     }
   }
-  return (n / 60).toFixed(1);
+  return n;
 }
 
-function getTotalHours(empId, entries) {
+function getTotalMins(empId, entries) {
   let n = 0;
   for (const k in entries) {
     if (entries[k] && entries[k][empId]) {
       n += Number(entries[k][empId].duration) || 0;
     }
   }
-  return (n / 60).toFixed(1);
+  return n;
 }
 
 // ── API calls ────────────────────────────────────────────────────────────────
@@ -247,8 +255,8 @@ function TeamView({ employees, entries, currentDate, interval, onAdd, onDelete }
       <div className="emp-grid">
         {employees.map((emp, ei) => {
           const pal = getPal(ei);
-          const total = getTotalHours(emp.id, entries);
-          const currentMonthHrs = getMonthHours(emp.id, y, m, entries);
+          const total = formatDuration(getTotalMins(emp.id, entries));
+          const currentMonthHrs = formatDuration(getMonthMins(emp.id, y, m, entries));
           const init = emp.name.split(" ").map((w) => w[0]).join("").toUpperCase().slice(0, 2);
           
           return (
@@ -256,7 +264,7 @@ function TeamView({ employees, entries, currentDate, interval, onAdd, onDelete }
               <div className="emp-initials" style={{ background: pal.bg, color: pal.fg }}>{init}</div>
               <div className="emp-info">
                 <div className="emp-info-name">{emp.name}</div>
-                <div className="emp-info-hrs">{total} hrs total  ·  {monthName.slice(0, 3)}: {currentMonthHrs} hrs</div>
+                <div className="emp-info-hrs">{total} total  ·  {monthName.slice(0, 3)}: {currentMonthHrs}</div>
               </div>
               <button className="emp-del" onClick={() => onDelete(emp.id)} title="Remove">×</button>
             </div>
@@ -283,9 +291,9 @@ function SummaryView({ employees, entries, currentDate, interval }) {
   const m = currentDate.getMonth() + 1;
   const monthName = getMonthName(y, m);
 
-  const totalAll = employees.reduce((a, e) => a + parseFloat(getTotalHours(e.id, entries)), 0).toFixed(1);
-  const curMHrs = employees.reduce((a, e) => a + parseFloat(getMonthHours(e.id, y, m, entries)), 0).toFixed(1);
-  const maxHrs = Math.max(1, ...employees.map((e) => parseFloat(getTotalHours(e.id, entries))));
+  const totalAllMins = employees.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
+  const curMMins = employees.reduce((a, e) => a + getMonthMins(e.id, y, m, entries), 0);
+  const maxMins = Math.max(1, ...employees.map((e) => getTotalMins(e.id, entries)));
 
   const exportCSV = () => {
     const rows = [["Employee", "Year", "Month", "Day", "Time Slot", "Duration (Hours)"]];
@@ -317,11 +325,11 @@ function SummaryView({ employees, entries, currentDate, interval }) {
         </div>
         <div className="stat-card">
           <div className="stat-label">Total hours logged</div>
-          <div className="stat-val">{totalAll}</div>
+          <div className="stat-val">{formatDuration(totalAllMins)}</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">{monthName} hours</div>
-          <div className="stat-val">{curMHrs}</div>
+          <div className="stat-val">{formatDuration(curMMins)}</div>
         </div>
       </div>
 
@@ -337,9 +345,9 @@ function SummaryView({ employees, entries, currentDate, interval }) {
           <tbody>
             {employees.map((emp, ei) => {
               const pal = getPal(ei);
-              const total = parseFloat(getTotalHours(emp.id, entries));
-              const mHours = parseFloat(getMonthHours(emp.id, y, m, entries));
-              const barW = Math.round((total / maxHrs) * 100);
+              const totalM = getTotalMins(emp.id, entries);
+              const monthM = getMonthMins(emp.id, y, m, entries);
+              const barW = Math.round((totalM / maxMins) * 100);
               return (
                 <tr key={emp.id}>
                   <td>
@@ -348,9 +356,9 @@ function SummaryView({ employees, entries, currentDate, interval }) {
                       <span style={{ fontWeight: 500 }}>{emp.name}</span>
                     </div>
                   </td>
-                  <td>{mHours.toFixed(1)}</td>
+                  <td>{formatDuration(monthM)}</td>
                   <td>
-                    <div style={{ fontWeight: 600 }}>{total.toFixed(1)}</div>
+                    <div style={{ fontWeight: 600 }}>{formatDuration(totalM)}</div>
                     <div className="bar-bg">
                       <div className="bar" style={{ width: `${barW}%`, background: pal.dot }} />
                     </div>
@@ -362,8 +370,8 @@ function SummaryView({ employees, entries, currentDate, interval }) {
           <tfoot>
             <tr>
               <td>All employees</td>
-              <td>{curMHrs}</td>
-              <td style={{ fontWeight: 600 }}>{totalAll}</td>
+              <td>{formatDuration(curMMins)}</td>
+              <td style={{ fontWeight: 600 }}>{formatDuration(totalAllMins)}</td>
             </tr>
           </tfoot>
         </table>
