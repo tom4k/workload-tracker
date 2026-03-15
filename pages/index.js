@@ -6,6 +6,7 @@ import Modal from '../components/Modal';
 import CalendarView from '../components/CalendarView';
 import TeamView from '../components/TeamView';
 import SummaryView from '../components/SummaryView';
+import TableView from '../components/TableView';
 
 // ── Main App ─────────────────────────────────────────────────────────────────
 export default function App() {
@@ -13,11 +14,16 @@ export default function App() {
   const [saving, setSaving]         = useState(false);
   const [employees, setEmployees]   = useState([]);
   const [entries, setEntries]       = useState({});
-  // currentDate will now represent the start of the week (Monday)
-  // Let's find the Monday of the current week for the default date (March 1, 2026 was a Sunday, so its Monday is Feb 23, 2026)
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 1, 23));
+  // Calculate the Monday of the current week for the default date
+  const [currentDate, setCurrentDate] = useState(() => {
+    const d = new Date();
+    const dow = d.getDay(); // 0 is Sunday, 1 is Monday
+    const diff = (dow === 0 ? -6 : 1 - dow);
+    d.setDate(d.getDate() + diff);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  });
   const [interval, setIntervalVal]  = useState(30);
-  const [view, setView]             = useState("calendar");
+  const [view, setView]             = useState("table");
   const [modal, setModal]           = useState(null);
   const [nextId, setNextId]         = useState(10);
   const [showJump, setShowJump]     = useState(false);
@@ -140,12 +146,53 @@ export default function App() {
     const sourcePrefix = `${copiedDay.y}-${copiedDay.m}-${copiedDay.d}-`;
     for (const k in entries) {
       if (k.startsWith(sourcePrefix)) {
-        const slot = k.split('-').slice(3).join('-'); // handles potential extra hyphens though time should be HH:mm
-        const targetK = `${y}-${m}-${targetD}-${slot}`;
-        updatedEntries[targetK] = JSON.parse(JSON.stringify(entries[k]));
+        const targetK = `${y}-${m}-${targetD}-${k.split('-')[3]}`;
+        updatedEntries[targetK] = { ...entries[k] };
       }
     }
     
+    setEntries(updatedEntries);
+    setCopiedDay(null);
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_entries", payload: { entries: updatedEntries } }),
+    });
+    setSaving(false);
+  };
+
+  const handleAddCustomEntry = async (dateStr, empId, startTime, durationMins) => {
+    // dateStr is 'YYYY-MM-DD'
+    const [y, m, d] = dateStr.split('-');
+    const mNum = parseInt(m, 10);
+    const dNum = parseInt(d, 10);
+    const k = `${y}-${mNum}-${dNum}-${startTime}`;
+    
+    setSaving(true);
+    const updatedEntries = { ...entries };
+    if (!updatedEntries[k]) updatedEntries[k] = {};
+    updatedEntries[k][empId] = { duration: durationMins };
+    
+    setEntries(updatedEntries);
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_entries", payload: { entries: updatedEntries } }),
+    });
+    setSaving(false);
+  };
+
+  const handleDeleteEntry = async (k, empId) => {
+    if (!confirm("Are you sure you want to delete this entry?")) return;
+    setSaving(true);
+    const updatedEntries = { ...entries };
+    if (updatedEntries[k] && updatedEntries[k][empId]) {
+      delete updatedEntries[k][empId];
+      // Clean up empty time slots
+      if (Object.keys(updatedEntries[k]).length === 0) {
+        delete updatedEntries[k];
+      }
+    }
     setEntries(updatedEntries);
     await fetch("/api/data", {
       method: "POST",
@@ -271,7 +318,7 @@ export default function App() {
             </div>
           </div>
           <div className="view-btns">
-            {["calendar", "summary", "TA"].map((v) => (
+            {["table", "calendar", "summary", "TA"].map((v) => (
               <button key={v} className={`vbtn ${view === v ? "active" : ""}`} onClick={() => setView(v)}>
                 {v.charAt(0).toUpperCase() + v.slice(1)}
               </button>
@@ -300,6 +347,15 @@ export default function App() {
               currentDate={currentDate} 
               interval={interval} 
               onClearAll={handleClearAll}
+            />
+          )}
+          {view === "table" && (
+            <TableView
+              employees={employees}
+              entries={entries}
+              interval={interval}
+              onAddEntry={handleAddCustomEntry}
+              onDeleteEntry={handleDeleteEntry}
             />
           )}
           {view === "TA" && (

@@ -183,11 +183,19 @@ export default function SummaryView({ employees, entries, currentDate, interval,
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: '2rem', paddingBottom: '2rem' }}>
-        <div className="data-info">
-          <span>{selected.length === employees.length ? 'All' : `${selected.length}/${employees.length}`} selected for export</span>
+        <div className="data-info" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 16, fontWeight: 500, color: '#1E3A5F' }}>
+            {selected.length === employees.length ? 'All' : `${selected.length}/${employees.length}`} selected for export
+          </span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="export-btn" onClick={exportSummaryCSV} disabled={selected.length === 0}>Export Summary</button>
-            <button className="export-btn" onClick={exportFullCSV} disabled={selected.length === 0}>Export Full</button>
+            <button 
+              className="btn-primary" 
+              onClick={exportSummaryCSV} 
+              disabled={selected.length === 0} 
+              style={{ padding: '6px 16px', fontSize: 13, height: '32px' }}
+            >
+              Export Summary
+            </button>
           </div>
         </div>
 
