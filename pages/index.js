@@ -28,6 +28,7 @@ export default function App() {
   const [nextId, setNextId]         = useState(10);
   const [showJump, setShowJump]     = useState(false);
   const [copiedDay, setCopiedDay]   = useState(null);
+  const [copiedWeek, setCopiedWeek] = useState(null);
   const jumpRef = useRef();
 
   // Close month jump dropdown on outside click
@@ -153,6 +154,67 @@ export default function App() {
     
     setEntries(updatedEntries);
     setCopiedDay(null);
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_entries", payload: { entries: updatedEntries } }),
+    });
+    setSaving(false);
+  };
+
+  const handleCopyWeek = () => {
+    setCopiedWeek({ y: currentDate.getFullYear(), m: currentDate.getMonth() + 1, d: currentDate.getDate() });
+  };
+
+  const handlePasteWeek = async () => {
+    if (!copiedWeek) return;
+    
+    // Calculate source dates
+    const sourceDates = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(copiedWeek.y, copiedWeek.m - 1, copiedWeek.d);
+      d.setDate(d.getDate() + i);
+      return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+    });
+
+    // Calculate target dates (current week)
+    const targetDates = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(currentDate);
+      d.setDate(d.getDate() + i);
+      return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+    });
+
+    // To prevent pasting a week over itself
+    if (sourceDates[0].y === targetDates[0].y && sourceDates[0].m === targetDates[0].m && sourceDates[0].d === targetDates[0].d) return;
+
+    if (!confirm(`Paste entries from the week of ${sourceDates[0].m}/${sourceDates[0].d} to the week of ${targetDates[0].m}/${targetDates[0].d}? This will overwrite existing entries for the target week.`)) return;
+
+    setSaving(true);
+    const updatedEntries = { ...entries };
+
+    // Clear target week
+    for (const targetDate of targetDates) {
+      for (const k in updatedEntries) {
+        if (k.startsWith(`${targetDate.y}-${targetDate.m}-${targetDate.d}-`)) {
+          delete updatedEntries[k];
+        }
+      }
+    }
+
+    // Copy from source week
+    for (let i = 0; i < 7; i++) {
+      const sourceDate = sourceDates[i];
+      const targetDate = targetDates[i];
+      const sourcePrefix = `${sourceDate.y}-${sourceDate.m}-${sourceDate.d}-`;
+      for (const k in entries) {
+        if (k.startsWith(sourcePrefix)) {
+          const targetK = `${targetDate.y}-${targetDate.m}-${targetDate.d}-${k.split('-').slice(3).join('-')}`;
+          updatedEntries[targetK] = { ...entries[k] };
+        }
+      }
+    }
+
+    setEntries(updatedEntries);
+    setCopiedWeek(null);
     await fetch("/api/data", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -342,6 +404,25 @@ export default function App() {
                       {displayRange}
                     </span>
                     <button className="nav-arrow" onClick={handleNextWeek}>&#8250;</button>
+                  </div>
+                  <div className="week-actions" style={{ display: 'flex', gap: '4px' }}>
+                    <button 
+                      className={`vbtn ${copiedWeek?.y === currentDate.getFullYear() && copiedWeek?.m === currentDate.getMonth() + 1 && copiedWeek?.d === currentDate.getDate() ? 'active' : ''}`}
+                      onClick={handleCopyWeek}
+                      style={{ fontSize: 11, padding: '4px 8px', border: '1px solid #dde3eb' }}
+                      title="Copy Week"
+                    >
+                      Copy Week
+                    </button>
+                    <button 
+                      className="vbtn"
+                      onClick={handlePasteWeek}
+                      disabled={!copiedWeek || (copiedWeek.y === currentDate.getFullYear() && copiedWeek.m === currentDate.getMonth() + 1 && copiedWeek.d === currentDate.getDate())}
+                      style={{ fontSize: 11, padding: '4px 8px', border: '1px solid #dde3eb', opacity: (!copiedWeek || (copiedWeek.y === currentDate.getFullYear() && copiedWeek.m === currentDate.getMonth() + 1 && copiedWeek.d === currentDate.getDate())) ? 0.5 : 1 }}
+                      title="Paste Week"
+                    >
+                      Paste Week
+                    </button>
                   </div>
                   
                   <select className="interval-picker" value={interval} onChange={handleIntervalChange}>
