@@ -53,7 +53,7 @@ export default function SummaryView({ employees, entries, currentDate, interval,
 
   const exportFullCSV = () => {
     const selSet = new Set(selected.map(e => e.id));
-    const rows = [["Name", "Year", "Month", "Day", "From", "To", "Duration"]];
+    const items = [];
     for (const k in entries) {
       if (entries[k] && Object.keys(entries[k]).length > 0) {
         const [sy, sm, sd, timeSlot] = k.split('-');
@@ -64,19 +64,200 @@ export default function SummaryView({ employees, entries, currentDate, interval,
         for (const eid in entries[k]) {
           if (!selSet.has(Number(eid))) continue;
           const emp = employees.find((e) => e.id === Number(eid));
+          if (!emp) continue;
           const durMins = entries[k][eid].duration;
           const [fh, fm] = timeSlot.split(':').map(Number);
           const endTotal = fh * 60 + fm + durMins;
           const toTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
-          if (emp) rows.push([emp.name, sy, monthName, sd, timeSlot, toTime, formatDuration(durMins)]);
+          
+          items.push({
+            empName: emp.name,
+            sy,
+            monthName,
+            sd,
+            timeSlot,
+            toTime,
+            durMins,
+            dayNum: parseInt(sd)
+          });
         }
       }
     }
+    
+    // Sort chronologically by day, then time slot
+    items.sort((a, b) => {
+      if (a.dayNum !== b.dayNum) return a.dayNum - b.dayNum;
+      return a.timeSlot.localeCompare(b.timeSlot);
+    });
+    
+    const rows = [["Name", "Year", "Month", "Day", "From", "To", "Duration"]];
+    items.forEach(e => {
+      rows.push([e.empName, e.sy, e.monthName, e.sd, e.timeSlot, e.toTime, formatDuration(e.durMins)]);
+    });
+    
     const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
     a.download = `time_tracker_full_export_${y}_${String(m).padStart(2, '0')}.csv`;
     a.click();
+  };
+
+  const exportAllToExcel = async () => {
+    try {
+      const ExcelJS = await import('exceljs');
+      const workbook = new ExcelJS.Workbook();
+      const selSet = new Set(selected.map(e => e.id));
+      const todayStr = new Date().toISOString().split('T')[0];
+      
+      // ─── 1. Consolidated Summary Sheet ───
+      const summarySheet = workbook.addWorksheet('Consolidated Summary');
+      summarySheet.columns = [
+        { header: 'TA Name', key: 'name', width: 25 },
+        { header: 'Total Hours Logged (All-time)', key: 'totalHours', width: 35 }
+      ];
+      
+      // Style headers
+      summarySheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      summarySheet.getRow(1).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF1E3A5F' }
+      };
+      
+      for (const emp of selected) {
+        summarySheet.addRow({
+          name: emp.name,
+          totalHours: formatDuration(getTotalMins(emp.id, entries))
+        });
+      }
+      
+      if (selected.length > 1) {
+        const selTotalMins = selected.reduce((a, e) => a + getTotalMins(e.id, entries), 0);
+        const totalRow = summarySheet.addRow({
+          name: 'Total',
+          totalHours: formatDuration(selTotalMins)
+        });
+        totalRow.font = { bold: true };
+      }
+      
+      // ─── 2. All Entries Sheet ───
+      const allEntriesSheet = workbook.addWorksheet('All Entries');
+      allEntriesSheet.columns = [
+        { header: 'Date', key: 'date', width: 15 },
+        { header: 'TA Name', key: 'name', width: 25 },
+        { header: 'Start Time', key: 'start', width: 15 },
+        { header: 'End Time', key: 'end', width: 15 },
+        { header: 'Duration (Hours)', key: 'durationHrs', width: 20 },
+        { header: 'Duration (Mins)', key: 'durationMins', width: 20 }
+      ];
+      
+      // Style headers
+      allEntriesSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      allEntriesSheet.getRow(1).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF1E3A5F' }
+      };
+      
+      // Gather all entries
+      const allEntries = [];
+      for (const k in entries) {
+        if (entries[k] && Object.keys(entries[k]).length > 0) {
+          const [sy, sm, sd, timeSlot] = k.split('-');
+          const dateStr = `${sy}-${String(sm).padStart(2, '0')}-${String(sd).padStart(2, '0')}`;
+          
+          for (const eid in entries[k]) {
+            if (!selSet.has(Number(eid))) continue;
+            const emp = employees.find(e => e.id === Number(eid));
+            if (!emp) continue;
+            
+            const durMins = entries[k][eid].duration;
+            const [fh, fm] = timeSlot.split(':').map(Number);
+            const endTotal = fh * 60 + fm + durMins;
+            const toTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+            
+            allEntries.push({
+              dateStr,
+              empName: emp.name,
+              timeSlot,
+              toTime,
+              durMins
+            });
+          }
+        }
+      }
+      
+      // Sort chronologically (Date ascending, Start Time ascending)
+      allEntries.sort((a, b) => {
+        if (a.dateStr !== b.dateStr) return a.dateStr.localeCompare(b.dateStr);
+        return a.timeSlot.localeCompare(b.timeSlot);
+      });
+      
+      for (const entry of allEntries) {
+        allEntriesSheet.addRow({
+          date: entry.dateStr,
+          name: entry.empName,
+          start: entry.timeSlot,
+          end: entry.toTime,
+          durationHrs: formatDuration(entry.durMins),
+          durationMins: entry.durMins
+        });
+      }
+      
+      // ─── 3. Individual TA Sheets ───
+      for (const emp of selected) {
+        const cleanedName = emp.name.replace(/[\\\/\?\*\[\]]/g, '').slice(0, 31) || `TA ${emp.id}`;
+        const taSheet = workbook.addWorksheet(cleanedName);
+        taSheet.columns = [
+          { header: 'Date', key: 'date', width: 15 },
+          { header: 'Start Time', key: 'start', width: 15 },
+          { header: 'End Time', key: 'end', width: 15 },
+          { header: 'Duration (Hours)', key: 'durationHrs', width: 20 },
+          { header: 'Duration (Mins)', key: 'durationMins', width: 20 }
+        ];
+        
+        // Style headers
+        taSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        taSheet.getRow(1).fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF1D9E75' }
+        };
+        
+        const taEntries = allEntries.filter(entry => entry.empName === emp.name);
+        let taTotalMins = 0;
+        for (const entry of taEntries) {
+          taSheet.addRow({
+            date: entry.dateStr,
+            start: entry.timeSlot,
+            end: entry.toTime,
+            durationHrs: formatDuration(entry.durMins),
+            durationMins: entry.durMins
+          });
+          taTotalMins += entry.durMins;
+        }
+        
+        const totalRow = taSheet.addRow({
+          date: 'Total',
+          start: '',
+          end: '',
+          durationHrs: formatDuration(taTotalMins),
+          durationMins: taTotalMins
+        });
+        totalRow.font = { bold: true };
+      }
+      
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `time_tracker_export_${todayStr}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (error) {
+      console.error('Failed to export Excel file:', error);
+      alert('Failed to export Excel file. Please try again.');
+    }
   };
 
   return (
@@ -187,14 +368,50 @@ export default function SummaryView({ employees, entries, currentDate, interval,
           <span style={{ fontSize: 16, fontWeight: 500, color: '#1E3A5F' }}>
             {selected.length === employees.length ? 'All' : `${selected.length}/${employees.length}`} selected for export
           </span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button 
               className="btn-primary" 
               onClick={exportSummaryCSV} 
               disabled={selected.length === 0} 
               style={{ padding: '6px 16px', fontSize: 13, height: '32px' }}
+              title="Export a summary of hours for the selected month/year"
             >
-              Export Summary
+              Export Month Summary
+            </button>
+            <button 
+              className="btn-primary" 
+              onClick={exportFullCSV} 
+              disabled={selected.length === 0} 
+              style={{ padding: '6px 16px', fontSize: 13, height: '32px' }}
+              title="Export all detailed entries for the selected month/year"
+            >
+              Export Month Entries
+            </button>
+            <button 
+              className="btn-primary" 
+              onClick={exportAllToExcel} 
+              disabled={selected.length === 0} 
+              style={{ 
+                padding: '6px 16px', 
+                fontSize: 13, 
+                height: '32px', 
+                background: '#1D9E75',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+              onMouseOver={(e) => { e.currentTarget.style.background = '#157b5a'; }}
+              onMouseOut={(e) => { e.currentTarget.style.background = '#1D9E75'; }}
+              title="Export all-time data to an Excel workbook with summaries, combined entries, and individual sheets"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+                <polyline points="10 9 9 9 8 9"></polyline>
+              </svg>
+              Export All to Excel
             </button>
           </div>
         </div>
